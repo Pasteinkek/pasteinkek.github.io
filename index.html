@@ -373,6 +373,190 @@
  }
  
  const scene=crystal(one('canvas'));
+ (function researchFigures(root, crystal) {
+  const rows = root.querySelectorAll('#ps-topics > .row');
+  if (rows.length !== 3) return;
+  const style = document.createElement('style');
+  style.textContent = [
+    '#ps-topics>.row{display:grid;grid-template-columns:1.04fr 1fr;gap:5%;align-items:center;padding:24px 0 22px}',
+    '#ps-topics .copy h2{text-wrap:balance}',
+    '#ps-topics .copy p{margin:14px 0 12px;text-wrap:pretty;max-width:48ch}',
+    '#ps-topics .copy a{font-size:15px}',
+    '#ps-topics figure{width:100%;max-width:490px;justify-self:center}',
+    '#ps-geometry #ps-topics canvas{height:auto;aspect-ratio:430/235}',
+    '#ps-geometry #ps-topics .motion{cursor:ew-resize}',
+    '#ps-geometry #ps-topics figcaption{gap:4px 21px;margin-top:3px}',
+    '#ps-topics figcaption button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:61px}',
+    '#ps-topics .play::before{content:"";width:0;border:5px solid transparent;border-left:8px solid;border-right:0}',
+    '#ps-topics .pause::before{content:"";width:3px;height:10px;border-inline:2px solid}',
+    '#ps-geometry #ps-topics .motion+figcaption input{width:clamp(82px,11cqw,129px)}',
+    '@container (max-width:745px){#ps-topics>.row{grid-template-columns:1fr;gap:14px;padding:24px 0 18px}#ps-topics .copy p{max-width:64ch;margin:9px 0}#ps-topics figure{max-width:410px}}'
+  ].join('\n');
+  document.head.append(style);
+
+  const theme = matchMedia('(prefers-color-scheme: dark)');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const palette = el => getComputedStyle(el).color;
+  const pi = Math.PI;
+  // Each panel has its own timeline. Stop at the final state; replay starts a new run.
+  function timeline(fig, description, label, initial, render) {
+    fig.innerHTML = '<canvas class="motion" role="img"></canvas><figcaption><button type="button"></button><label><span></span><input type="range" min="0" max="1000"></label></figcaption>';
+    const canvas = fig.querySelector('canvas'), button = fig.querySelector('button');
+    const slider = fig.querySelector('input'), ctx = canvas.getContext('2d');
+    canvas.setAttribute('aria-label', description);
+    fig.querySelector('span').textContent = label;
+    let t = initial, playing = !reduce.matches, visible = false, raf = 0, last = 0;
+    let color;
+    function path(points, ink, width = 1, alpha = 1, fill = false) {
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+      if (fill) { ctx.fillStyle = ink; ctx.fill(); }
+      else { ctx.lineWidth = width; ctx.strokeStyle = ink; ctx.stroke(); }
+    }
+    function dot(x,y) {
+      for (const [radius,alpha] of [[8,.13],[3.6,1]]) {
+        ctx.beginPath(); ctx.arc(x,y,radius,0,2*pi);
+        ctx.globalAlpha = alpha; ctx.fillStyle = color.rust; ctx.fill();
+      }
+    }
+    function arrow(x,y,dx,dy) {
+      const a = Math.atan2(dy,dx);
+      const tip = s => [x+dx-5*Math.cos(a+s),y+dy-5*Math.sin(a+s)];
+      path([[x,y],[x+dx,y+dy]],color.teal,1.35);
+      path([tip(-.54),[x+dx,y+dy],tip(.54)],color.teal,1.35);
+    }
+    function paint() {
+      if (!color || !canvas.width) return;
+      ctx.clearRect(0,0,430,235);
+      render(t, color, path, dot, arrow);
+      slider.value = Math.round(t*1000);
+      slider.setAttribute('aria-valuetext', Math.round(t*100)+'%');
+    }
+    function size() {
+      const w = canvas.getBoundingClientRect().width;
+      if (!w) return;
+      const s = w * Math.min(devicePixelRatio || 1, 2.5) / 430;
+      canvas.width = Math.round(430*s); canvas.height = Math.round(235*s);
+      ctx.setTransform(canvas.width/430,0,0,canvas.height/235,0,0);
+      ctx.lineJoin = ctx.lineCap = 'round';
+      color = {teal:palette(button),rust:palette(fig),ink:palette(fig.parentElement)};
+      paint();
+    }
+    function frame(now) {
+      if (last && now-last < 32) { raf = requestAnimationFrame(frame); return; }
+      if (last) t = Math.min(1, t + Math.min(now-last,100)/14500);
+      last = now;
+      paint();
+      if (t >= 1) { playing = false; update(); }
+      else raf = requestAnimationFrame(frame);
+    }
+    function update() {
+      cancelAnimationFrame(raf); last = 0;
+      const action = playing ? 'Pause' : t >= 1 ? 'Replay' : 'Play';
+      button.textContent = action;
+      button.className = playing ? 'pause' : 'play';
+      button.setAttribute('aria-label', action+' '+label.toLowerCase());
+      if (visible && playing && !document.hidden) raf = requestAnimationFrame(frame);
+    }
+    function seek(value) {
+      t = Math.min(1,Math.max(0,value)); playing = false; paint(); update();
+    }
+    button.onclick = () => {
+      if (t >= 1) t = 0;
+      playing = !playing; paint(); update();
+    };
+    slider.oninput = () => seek(Number(slider.value)/1000);
+    let drag;
+    canvas.onpointerdown = e => {
+      if (e.button || !e.isPrimary) return;
+      drag = [e.clientX,t]; canvas.setPointerCapture(e.pointerId);
+    };
+    canvas.onpointermove = e => {
+      if (drag && canvas.hasPointerCapture(e.pointerId)) seek(drag[1]+(e.clientX-drag[0])/(canvas.clientWidth*.68));
+    };
+    canvas.onlostpointercapture = () => { drag = null; };
+    new ResizeObserver(size).observe(canvas);
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting && entry.intersectionRatio >= .25;
+      if (visible) size();
+      update();
+    }, {threshold:[0,.25]}).observe(canvas);
+    document.addEventListener('visibilitychange',update);
+    theme.addEventListener('change',size);
+    reduce.addEventListener('change',() => { if (reduce.matches) { playing=false; update(); } });
+    update(); size();
+  }
+
+  // Schematic opening of an edge crack. Both faces meet at the moving tip.
+  function fracture(t, c, path, dot, arrow) {
+    const tip = 78+260*t, load = .65+.6*t, mid = 117.5;
+    const trace = x => 3*Math.sin(x*.078)+1.4*Math.cos(x*.17)+1.3*Math.sin(x*.41)-5*Math.sin(x*.043);
+    function point(x,y) {
+      const d = Math.abs(y), a = x-tip, r = Math.hypot(a,65*d);
+      const opening = Math.sqrt(Math.max(0,(r-a)/2));
+      return [x,mid+trace(x)*(1-d)**2 + (y < 0 || Object.is(y,-0) ? -1 : 1) *
+        (d*(61+9*load)+load*opening*(1-d)**2)];
+    }
+    const horizontal = (left,right,y) => Array.from({length:161},(_,i) => point(left+(right-left)*i/160,y));
+    for (const side of [-1,1]) {
+      const face = horizontal(39,tip,side*0);
+      const boundary = horizontal(39,391,side).concat(horizontal(tip,391,side*0).reverse(),face.slice().reverse());
+      path(boundary,c.teal,1,.054,true);
+      for (let j=1;j<=6;j++) path(horizontal(39,391,side*j/7),c.teal,.8,.42);
+      for (let j=0;j<=32;j++) {
+        const x = 39+11*j;
+        const line = Array.from({length:15},(_,k) => point(x,side*k/14));
+        path(line,c.teal,j%32 ? .8 : 1.5,j%32 ? .37 : .92);
+      }
+      path(horizontal(39,391,side),c.teal,1.5);
+      path(face,c.rust,2);
+      for (const x of [61,138,215,292,369]) arrow(x,mid+side*(65+9*load),0,side*(15+6*t));
+    }
+    path(horizontal(tip,391,0),c.teal,.85,.4);
+    dot(tip,mid+trace(tip));
+  }
+
+  // Angenent oval: cos(y) = exp(time) cosh(x), time < 0.
+  // The sharp curve is exact. The translucent band illustrates a diffuse transition.
+  function interfaces(t, c, path, dot, arrow) {
+    const scale = 56, mid = 117.5;
+    function oval(time) {
+      const end = Math.acosh(Math.exp(-time));
+      return Array.from({length:241},(_,j) => {
+        const a = j*pi/120, x = end*Math.cos(a);
+        const y = Math.acos(Math.min(1,Math.exp(time)*Math.cosh(x)));
+        return [215+scale*x,mid+scale*(j<=120 ? y : -y)];
+      });
+    }
+    const time = -2.55+2.18*t, curve = oval(time);
+    for (const tau of [-2.55,-2.14,-1.73,-1.32,-.91,-.50]) {
+      if (tau < time-.055) path(oval(tau),c.ink,1,.22);
+    }
+    path(curve,c.teal,1,.078,true);
+    for (let j=11;j>=1;j--) path(curve,c.teal,j*2.35,.025);
+    path(curve,c.teal,2.1);
+    const x = curve[0][0]-215, y = curve[60][1]-mid;
+    for (const sign of [-1,1]) {
+      arrow(215+sign*(x-8),mid,-sign*26,0);
+      arrow(215,mid+sign*(y-7),0,-sign*(6+13*Math.exp(time)));
+    }
+    dot(215+x,mid);
+  }
+
+  rows.forEach((row,i) => {
+    const copy = document.createElement('div');
+    copy.className = 'copy'; copy.append(...row.childNodes);
+    const fig = i ? document.createElement('figure') : root.querySelector('.hero figure').cloneNode(true);
+    row.append(copy,fig);
+    if (i===0) {
+      const lattice = crystal(fig.querySelector('canvas'));
+      theme.addEventListener('change',lattice.draw);
+    }
+    if (i===1) timeline(fig,'A schematic plate under tension. The two faces of an edge crack open behind the orange tip.','Crack growth',.26,fracture);
+    if (i===2) timeline(fig,'An Angenent oval shrinks by mean curvature. Faint outlines show earlier times.','Curvature flow',.21,interfaces);
+  });
+})(host,crystal);
  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',scene.draw);
  if(globalThis.Tweak){
    const settings={edge:5.25};
